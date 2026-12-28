@@ -188,4 +188,5 @@ Route::prefix('me')->middleware(['auth:sanctum', 'role:recipient'])->group(funct
     Route::get('certificates/{uuid}', [PortalController::class, 'show']);
     Route::get('certificates/{uuid}/download', [PortalController::class, 'download']);
     Route::put('profile', [PortalController::class, 'updateProfile']);
+    Route::put('password', [PortalController::class, 'updatePassword']);
 });
