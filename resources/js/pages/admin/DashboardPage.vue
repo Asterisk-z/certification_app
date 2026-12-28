@@ -29,9 +29,9 @@ function timeAgo(value) {
         <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">A live overview of your credential platform.</p>
 
         <!-- Totals -->
-        <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <div class="mt-6 grid grid-cols-2 gap-4" :class="auth.isAdmin ? 'lg:grid-cols-6' : 'lg:grid-cols-5'">
             <div
-                v-for="(label, key) in { certificates: 'Credentials', recipients: 'Recipients', templates: 'Templates', groups: 'Groups', deleted: 'Deleted' }"
+                v-for="(label, key) in { certificates: 'Credentials', recipients: 'Recipients', templates: 'Templates', groups: 'Groups', deleted: 'Deleted', ...(auth.isAdmin ? { archived: 'Archived' } : {}) }"
                 :key="key"
                 class="rounded-2xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-800"
             >

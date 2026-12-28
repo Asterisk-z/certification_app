@@ -68,7 +68,8 @@ class ExistingCertificatesImport implements ToCollection, WithHeadingRow
 
             $number = trim((string) $data['certificate_number']);
 
-            if (Certificate::withTrashed()->where('certificate_number', $number)->exists()) {
+            // Deleted credentials still hold their number; archived ones don't.
+            if (Certificate::withTrashed()->notArchived()->where('certificate_number', $number)->exists()) {
                 $this->failures[] = ['row' => $rowNumber, 'errors' => ["Credential {$number} already exists — skipped."]];
 
                 continue;

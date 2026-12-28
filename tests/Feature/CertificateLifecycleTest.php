@@ -11,6 +11,7 @@ use App\Mail\CertificateRevokedMail;
 use App\Models\Certificate;
 use App\Models\CertificateTemplate;
 use App\Models\Group;
+use App\Models\Organization;
 use App\Models\Recipient;
 use App\Models\User;
 use App\Services\CertificateRenderService;
@@ -276,6 +277,132 @@ class CertificateLifecycleTest extends TestCase
             ->postJson("/api/admin/certificates/{$certificate->uuid}/restore")
             ->assertOk();
         $this->assertNull($certificate->fresh()->deleted_at);
+    }
+
+    public function test_a_deleted_credential_keeps_its_number_reserved(): void
+    {
+        $recipient = Recipient::factory()->create();
+        $certificate = Certificate::factory()->sent()->create([
+            'certificate_template_id' => $this->template->id,
+            'certificate_number' => 'HELD-001',
+        ]);
+
+        $this->actingAs($this->admin)->deleteJson("/api/admin/certificates/{$certificate->uuid}")->assertOk();
+
+        // Deleted is restorable, so the number is not free yet.
+        $this->actingAs($this->admin)->postJson('/api/admin/certificates/manual', [
+            'template_uuid' => $this->template->uuid,
+            'recipient_uuid' => $recipient->uuid,
+            'certificate_number' => 'HELD-001',
+            'issue_date' => '2026-06-01',
+        ])->assertUnprocessable();
+    }
+
+    public function test_only_a_deleted_credential_can_be_archived_and_archiving_is_permanent(): void
+    {
+        $certificate = Certificate::factory()->sent()->create(['certificate_template_id' => $this->template->id]);
+
+        // A live credential must be deleted first.
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/certificates/{$certificate->uuid}/archive")
+            ->assertNotFound();
+
+        $this->actingAs($this->admin)->deleteJson("/api/admin/certificates/{$certificate->uuid}")->assertOk();
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/certificates/{$certificate->uuid}/archive")
+            ->assertOk();
+
+        $archived = Certificate::withTrashed()->find($certificate->id);
+        $this->assertTrue($archived->isArchived());
+        $this->assertNotNull($archived->archived_at);
+
+        // It leaves the Deleted tab for the admin-only Archived tab, and the
+        // admin can still open it.
+        $this->actingAs($this->admin)->getJson('/api/admin/certificates?status=deleted')
+            ->assertOk()->assertJsonPath('total', 0);
+        $this->actingAs($this->admin)->getJson('/api/admin/certificates?status=archived')
+            ->assertOk()->assertJsonPath('total', 1);
+        $this->actingAs($this->admin)->getJson("/api/admin/certificates/{$certificate->uuid}")
+            ->assertOk()->assertJsonPath('certificate_number', $certificate->certificate_number);
+        $this->actingAs($this->admin)->getJson('/api/admin/dashboard/stats')
+            ->assertOk()->assertJsonPath('totals.deleted', 0)->assertJsonPath('totals.archived', 1);
+
+        // No way back: single restore, bulk restore and the model all refuse.
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/certificates/{$certificate->uuid}/restore")
+            ->assertNotFound();
+        $this->actingAs($this->admin)->postJson('/api/admin/certificates/bulk', [
+            'action' => 'restore',
+            'uuids' => [$certificate->uuid],
+        ])->assertOk()->assertJsonPath('affected', 0);
+        $this->assertFalse($archived->restore());
+        $this->assertSoftDeleted('certificates', ['id' => $certificate->id]);
+
+        $this->getJson('/api/verify?number='.urlencode($certificate->certificate_number))->assertNotFound();
+    }
+
+    public function test_archived_credentials_are_visible_to_the_admin_alone(): void
+    {
+        $org = Organization::factory()->create();
+        $orgUser = User::factory()->create(['role' => UserRole::Organization, 'organization_id' => $org->id]);
+        $certificate = Certificate::factory()->sent()->create([
+            'certificate_template_id' => $this->template->id,
+            'organization_id' => $org->id,
+        ]);
+
+        // Delete behaves as before for the organization: listed and viewable.
+        $this->actingAs($orgUser)->deleteJson("/api/org/certificates/{$certificate->uuid}")->assertOk();
+        $this->actingAs($orgUser)->getJson('/api/org/certificates?status=deleted')
+            ->assertOk()->assertJsonPath('total', 1);
+        $this->actingAs($orgUser)->getJson("/api/org/certificates/{$certificate->uuid}")->assertOk();
+
+        // Once archived it disappears for the organization entirely.
+        $this->actingAs($orgUser)->postJson("/api/org/certificates/{$certificate->uuid}/archive")->assertOk();
+        $this->actingAs($orgUser)->getJson('/api/org/certificates?status=deleted')
+            ->assertOk()->assertJsonPath('total', 0);
+        $this->actingAs($orgUser)->getJson('/api/org/certificates?status=archived')->assertForbidden();
+        $this->actingAs($orgUser)->getJson("/api/org/certificates/{$certificate->uuid}")->assertNotFound();
+        $this->actingAs($orgUser)->getJson('/api/org/dashboard/stats')
+            ->assertOk()->assertJsonPath('totals.deleted', 0)->assertJsonPath('totals.archived', null);
+
+        $this->actingAs($this->admin)->getJson("/api/admin/certificates/{$certificate->uuid}")->assertOk();
+    }
+
+    public function test_an_archived_credentials_number_can_be_reused(): void
+    {
+        $recipient = Recipient::factory()->create();
+        $old = Certificate::factory()->sent()->create([
+            'certificate_template_id' => $this->template->id,
+            'certificate_number' => 'REUSE-001',
+        ]);
+
+        $this->actingAs($this->admin)->deleteJson("/api/admin/certificates/{$old->uuid}")->assertOk();
+        $this->actingAs($this->admin)->postJson('/api/admin/certificates/bulk', [
+            'action' => 'archive',
+            'uuids' => [$old->uuid],
+        ])->assertOk()->assertJsonPath('affected', 1);
+
+        $payload = [
+            'template_uuid' => $this->template->uuid,
+            'recipient_uuid' => $recipient->uuid,
+            'certificate_number' => 'REUSE-001',
+            'completion_date' => '2026-05-01',
+            'issue_date' => '2026-06-01',
+        ];
+
+        $response = $this->actingAs($this->admin)->postJson('/api/admin/certificates/manual', $payload)
+            ->assertCreated()->assertJsonPath('certificate_number', 'REUSE-001');
+
+        // Still unique among unarchived credentials.
+        $this->actingAs($this->admin)->postJson('/api/admin/certificates/manual', $payload)->assertUnprocessable();
+
+        // The archived original keeps its number on record, and the reuse can
+        // itself be deleted and archived alongside it.
+        $this->assertSame('REUSE-001', Certificate::withTrashed()->find($old->id)->certificate_number);
+        $uuid = $response->json('uuid');
+        $this->actingAs($this->admin)->deleteJson("/api/admin/certificates/{$uuid}")->assertOk();
+        $this->actingAs($this->admin)->postJson("/api/admin/certificates/{$uuid}/archive")->assertOk();
+        $this->assertSame(2, Certificate::archived()->where('certificate_number', 'REUSE-001')->count());
     }
 
     public function test_bulk_revoke_and_bulk_delete(): void

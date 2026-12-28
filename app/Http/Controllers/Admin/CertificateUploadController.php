@@ -17,7 +17,7 @@ class CertificateUploadController extends Controller
      */
     public function store(Request $request, string $uuid): JsonResponse
     {
-        $certificate = Certificate::withTrashed()->where('uuid', $uuid)->firstOrFail();
+        $certificate = Certificate::withTrashed()->notArchived()->where('uuid', $uuid)->firstOrFail();
 
         $request->validate([
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
@@ -53,7 +53,7 @@ class CertificateUploadController extends Controller
 
         $normalize = fn (string $value): string => trim(preg_replace('/[^A-Z0-9]+/', '-', strtoupper($value)), '-');
 
-        $certificates = Certificate::withTrashed()->pluck('uuid', 'certificate_number')
+        $certificates = Certificate::withTrashed()->notArchived()->pluck('uuid', 'certificate_number')
             ->mapWithKeys(fn ($uuid, $number) => [$normalize($number) => $number]);
 
         $zip = new \ZipArchive;
@@ -80,7 +80,7 @@ class CertificateUploadController extends Controller
                 continue;
             }
 
-            $certificate = Certificate::withTrashed()->firstWhere('certificate_number', $number);
+            $certificate = Certificate::withTrashed()->notArchived()->firstWhere('certificate_number', $number);
 
             if ($certificate->uploaded_file_path) {
                 Storage::disk('local')->delete($certificate->uploaded_file_path);
@@ -108,7 +108,7 @@ class CertificateUploadController extends Controller
 
     public function destroy(Request $request, string $uuid): JsonResponse
     {
-        $certificate = Certificate::withTrashed()->where('uuid', $uuid)->firstOrFail();
+        $certificate = Certificate::withTrashed()->notArchived()->where('uuid', $uuid)->firstOrFail();
 
         if ($certificate->uploaded_file_path) {
             Storage::disk('local')->delete($certificate->uploaded_file_path);

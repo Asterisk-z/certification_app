@@ -16,7 +16,9 @@ class VerificationController extends Controller
             'number' => ['required', 'string', 'max:80'],
         ]);
 
-        $certificate = Certificate::withTrashed()
+        // Live credentials only: deleted ones never verify, and an archived
+        // one's number may since have been issued to a different credential.
+        $certificate = Certificate::query()
             ->where('certificate_number', trim($validated['number']))
             ->with([
                 'recipient:id,full_name',
@@ -32,7 +34,7 @@ class VerificationController extends Controller
             'ip' => $request->ip(),
         ])->log('certificate_verification_lookup');
 
-        if (! $certificate || $certificate->trashed() || in_array($certificate->status, [CertificateStatus::Pending, CertificateStatus::Queued, CertificateStatus::Failed, CertificateStatus::Cancelled], true)) {
+        if (! $certificate || in_array($certificate->status, [CertificateStatus::Pending, CertificateStatus::Queued, CertificateStatus::Failed, CertificateStatus::Cancelled], true)) {
             return response()->json([
                 'result' => 'not_found',
                 'message' => 'No valid credential was found for that number.',

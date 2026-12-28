@@ -27,7 +27,9 @@ class DashboardController extends Controller
                 'recipients' => Recipient::count(),
                 'templates' => CertificateTemplate::count(),
                 'groups' => Group::count(),
-                'deleted' => Certificate::onlyTrashed()->count(),
+                'deleted' => Certificate::onlyTrashed()->notArchived()->count(),
+                // The archive is admin-only.
+                'archived' => $request->user()->isAdmin() ? Certificate::archived()->count() : null,
             ],
             'by_status' => $byStatus,
             'expiring_soon' => Certificate::where('status', CertificateStatus::Sent)

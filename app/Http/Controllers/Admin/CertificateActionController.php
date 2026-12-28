@@ -124,11 +124,11 @@ class CertificateActionController extends Controller
     }
 
     /**
-     * Restore a soft-deleted certificate.
+     * Restore a soft-deleted certificate. Archived ones cannot be restored.
      */
     public function restore(Request $request, string $uuid): JsonResponse
     {
-        $certificate = Certificate::onlyTrashed()->where('uuid', $uuid)->firstOrFail();
+        $certificate = Certificate::onlyTrashed()->notArchived()->where('uuid', $uuid)->firstOrFail();
         $certificate->restore();
 
         activity()->performedOn($certificate)->causedBy($request->user())->log('certificate_restored');
@@ -136,17 +136,34 @@ class CertificateActionController extends Controller
         return response()->json($certificate->fresh()->load('recipient', 'template'));
     }
 
+    /**
+     * Archive a deleted certificate: permanent, frees its number for reuse and
+     * leaves the record visible to platform admins only.
+     */
+    public function archive(Request $request, string $uuid): JsonResponse
+    {
+        $certificate = Certificate::onlyTrashed()->notArchived()->where('uuid', $uuid)->firstOrFail();
+        $certificate->archive();
+
+        activity()->performedOn($certificate)->causedBy($request->user())->log('certificate_archived');
+
+        return response()->json(['message' => 'Credential archived.']);
+    }
+
     public function bulk(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'action' => ['required', Rule::in(['revoke', 'cancel', 'delete', 'restore', 'resend'])],
+            'action' => ['required', Rule::in(['revoke', 'cancel', 'delete', 'restore', 'archive', 'resend'])],
             'uuids' => ['required', 'array', 'min:1', 'max:500'],
             'uuids.*' => ['uuid'],
         ]);
 
         $action = $validated['action'];
-        $query = $action === 'restore'
-            ? Certificate::onlyTrashed()->whereIn('uuid', $validated['uuids'])
+
+        // Restore and archive act on deleted (not yet archived) credentials;
+        // everything else on live ones.
+        $query = in_array($action, ['restore', 'archive'], true)
+            ? Certificate::onlyTrashed()->notArchived()->whereIn('uuid', $validated['uuids'])
             : Certificate::whereIn('uuid', $validated['uuids']);
 
         $affected = 0;
@@ -157,6 +174,7 @@ class CertificateActionController extends Controller
                 'cancel' => $this->bulkCancel($certificate),
                 'delete' => (bool) $certificate->delete(),
                 'restore' => (bool) $certificate->restore(),
+                'archive' => $certificate->archive(),
                 'resend' => $this->bulkResend($certificate),
             };
         }
@@ -165,7 +183,16 @@ class CertificateActionController extends Controller
             ->withProperties(['action' => $action, 'requested' => count($validated['uuids']), 'affected' => $affected])
             ->log('certificates_bulk_'.$action);
 
-        return response()->json(['message' => "{$affected} credential(s) {$action}d.", 'affected' => $affected]);
+        $done = [
+            'revoke' => 'revoked',
+            'cancel' => 'cancelled',
+            'delete' => 'deleted',
+            'restore' => 'restored',
+            'archive' => 'archived',
+            'resend' => 'queued for sending',
+        ][$action];
+
+        return response()->json(['message' => "{$affected} credential(s) {$done}.", 'affected' => $affected]);
     }
 
     private function bulkRevoke(Certificate $certificate): bool

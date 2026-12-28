@@ -44,11 +44,14 @@ class CertificateNumberService
      * Certificate numbers are the public verifier key and must be unique across
      * every organization, so the existence probe ignores the org global scope
      * (an org user would otherwise only see collisions within its own tenant).
+     * Deleted credentials still hold their number (they can be restored); only
+     * archived ones have released it.
      */
     private function numberExists(string $number): bool
     {
         return Certificate::withoutGlobalScope(BelongsToOrganization::class)
             ->withTrashed()
+            ->notArchived()
             ->where('certificate_number', $number)
             ->exists();
     }

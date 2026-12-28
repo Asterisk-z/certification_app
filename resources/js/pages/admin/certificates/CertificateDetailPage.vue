@@ -52,12 +52,32 @@ function revoke() {
 function remove() {
     confirm.value = {
         title: 'Delete certificate?',
-        message: 'It will move to the Deleted tab, where it can be restored.',
+        message: 'It will move to the Deleted tab, where it can be restored or archived.',
         confirmLabel: 'Delete',
         run: async () => {
             try {
                 await store.destroy(certificate.value.uuid);
                 ui.success('Credential deleted.');
+                router.push({ name: 'admin.certificates' });
+            } catch (e) {
+                ui.error(e.response?.data?.message || 'Action failed.');
+            } finally {
+                confirm.value = null;
+            }
+        },
+    };
+}
+
+// The permanent step after delete: frees the number, no restore afterwards.
+function archive() {
+    confirm.value = {
+        title: 'Archive certificate?',
+        message: 'It will be archived permanently. It can no longer be restored, its number becomes free to reuse, and only the administrator will still be able to see it.',
+        confirmLabel: 'Archive',
+        run: async () => {
+            try {
+                await store.action(certificate.value.uuid, 'archive');
+                ui.success('Credential archived.');
                 router.push({ name: 'admin.certificates' });
             } catch (e) {
                 ui.error(e.response?.data?.message || 'Action failed.');
@@ -94,11 +114,12 @@ async function upload(event) {
             <div>
                 <div class="flex items-center gap-3">
                     <h1 class="font-mono text-xl font-bold text-slate-900 dark:text-slate-100 sm:text-2xl">{{ certificate.certificate_number }}</h1>
-                    <StatusBadge :status="certificate.deleted_at ? 'deleted' : certificate.status" />
+                    <StatusBadge :status="certificate.archived_at ? 'archived' : certificate.deleted_at ? 'deleted' : certificate.status" />
                 </div>
                 <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{{ certificate.template?.name || certificate.title || 'Offline certificate' }}</p>
             </div>
-            <div class="flex flex-wrap gap-2 text-sm">
+            <!-- An archived credential is a read-only record. -->
+            <div v-if="!certificate.archived_at" class="flex flex-wrap gap-2 text-sm">
                 <button class="rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700" @click="store.download(certificate.uuid)">
                     Download PDF
                 </button>
@@ -137,18 +158,30 @@ async function upload(event) {
                 >
                     Revoke
                 </button>
-                <button
-                    v-if="certificate.deleted_at"
-                    class="rounded-lg border border-emerald-300 dark:border-emerald-800 px-4 py-2 font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-                    @click="run('restore', 'Credential restored from deleted.')"
-                >
-                    Restore
-                </button>
+                <template v-if="certificate.deleted_at">
+                    <button
+                        class="rounded-lg border border-emerald-300 dark:border-emerald-800 px-4 py-2 font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                        @click="run('restore', 'Credential restored from deleted.')"
+                    >
+                        Restore
+                    </button>
+                    <button class="rounded-lg border border-rose-200 dark:border-rose-900 px-4 py-2 font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40" @click="archive">
+                        Archive
+                    </button>
+                </template>
                 <button v-else class="rounded-lg border border-rose-200 dark:border-rose-900 px-4 py-2 font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40" @click="remove">
                     Delete
                 </button>
             </div>
         </div>
+
+        <p
+            v-if="certificate.archived_at"
+            class="mt-4 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+        >
+            This credential was archived on {{ certificate.archived_at.slice(0, 10) }}. It is kept as a read-only record for
+            administrators, cannot be restored, no longer verifies, and its number may be issued again.
+        </p>
 
         <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div class="rounded-2xl bg-white dark:bg-slate-900 p-6 shadow-sm ring-1 ring-slate-200 dark:ring-slate-800">
@@ -183,7 +216,7 @@ async function upload(event) {
                 </dl>
             </div>
 
-            <div class="rounded-2xl bg-white dark:bg-slate-900 p-6 shadow-sm ring-1 ring-slate-200 dark:ring-slate-800">
+            <div v-if="!certificate.archived_at" class="rounded-2xl bg-white dark:bg-slate-900 p-6 shadow-sm ring-1 ring-slate-200 dark:ring-slate-800">
                 <h2 class="font-semibold text-slate-900 dark:text-slate-100">Manual file</h2>
                 <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Upload a PDF to replace the generated certificate (used for downloads and email attachments).

@@ -30,7 +30,12 @@ class CertificateController extends Controller
         $status = $request->query('status');
 
         if ($status === 'deleted') {
-            $query->onlyTrashed();
+            // Deleted but still restorable.
+            $query->onlyTrashed()->notArchived();
+        } elseif ($status === 'archived') {
+            // The archive is for platform admins only.
+            abort_unless($request->user()->isAdmin(), 403, 'Only an administrator can view archived credentials.');
+            $query->archived();
         } elseif ($status && $status !== 'all') {
             $query->where('status', $status);
         }
@@ -50,7 +55,9 @@ class CertificateController extends Controller
 
     public function show(Request $request, string $uuid): JsonResponse
     {
+        // Deleted credentials stay viewable; archived ones by platform admins only.
         $certificate = Certificate::withTrashed()
+            ->unless($request->user()->isAdmin(), fn ($query) => $query->notArchived())
             ->where('uuid', $uuid)
             ->with(['recipient', 'template.blocks', 'group', 'renewedFrom:id,uuid,certificate_number'])
             ->firstOrFail();
@@ -130,7 +137,7 @@ class CertificateController extends Controller
             'group_uuid' => ['nullable', 'uuid', 'exists:groups,uuid'],
             // A title names the credential when there is no template to name it.
             'title' => ['nullable', 'string', 'max:255', 'required_without:template_uuid'],
-            'certificate_number' => ['nullable', 'string', 'max:60', Rule::unique('certificates', 'certificate_number')],
+            'certificate_number' => ['nullable', 'string', 'max:60', Rule::unique('certificates', 'certificate_number')->where('archived_key', 0)],
             'completion_date' => ['nullable', 'date'],
             'issue_date' => ['required', 'date'],
             'data' => ['nullable', 'array'],

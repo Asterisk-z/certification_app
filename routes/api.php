@@ -130,7 +130,8 @@ $tenantRoutes = function () {
         Route::post('certificates/{uuid}/resend', [CertificateActionController::class, 'resend']);
         Route::post('certificates/{uuid}/renew', [CertificateActionController::class, 'renew']);
         Route::post('certificates/{uuid}/restore', [CertificateActionController::class, 'restore']);
-        Route::post('certificates/{uuid}/upload', [CertificateUploadController::class, 'store']);
+        Route::post('certificates/{uuid}/archive', [CertificateActionController::class, 'archive']);
+        Route::post('certificates/{uuid}/upload',[CertificateUploadController::class, 'store']);
         Route::delete('certificates/{uuid}/upload', [CertificateUploadController::class, 'destroy']);
     });
 

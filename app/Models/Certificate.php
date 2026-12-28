@@ -40,8 +40,14 @@ class Certificate extends Model
         'send_error',
     ];
 
+    protected $hidden = ['archived_key'];
+
     protected static function booted(): void
     {
+        // A deleted credential restores as usual; an archived one never comes
+        // back, because its number may already belong to a new credential.
+        static::restoring(fn (self $certificate) => ! $certificate->isArchived());
+
         // A certificate must carry its issuing organization: the CC list, the
         // verification page's issuer and the org usage limits all key off it.
         // The tenancy trait only fills it from an authenticated org user, which
@@ -72,6 +78,7 @@ class Certificate extends Model
             'sent_at' => 'datetime',
             'first_seen_at' => 'datetime',
             'revoked_at' => 'datetime',
+            'archived_at' => 'datetime',
             'is_manual' => 'boolean',
         ];
     }
@@ -105,6 +112,46 @@ class Certificate extends Model
         $this->status = $target;
 
         return true;
+    }
+
+    public function isArchived(): bool
+    {
+        return (int) $this->archived_key !== 0;
+    }
+
+    /**
+     * Archive a deleted credential — the permanent step after delete. Stamping
+     * archived_key with the row id takes it out of the
+     * (certificate_number, archived_key) unique index, so its number is free
+     * to be issued again; from then on it cannot be restored.
+     */
+    public function archive(): bool
+    {
+        if (! $this->trashed() || $this->isArchived()) {
+            return false;
+        }
+
+        return $this->forceFill([
+            'archived_key' => $this->getKey(),
+            'archived_at' => now(),
+        ])->saveQuietly();
+    }
+
+    /**
+     * Credentials still holding their number: live ones and deleted ones that
+     * have not been archived (combine with withTrashed() to include the latter).
+     */
+    public function scopeNotArchived(Builder $query): Builder
+    {
+        return $query->where($this->qualifyColumn('archived_key'), 0);
+    }
+
+    /**
+     * Archived credentials only (they are always soft-deleted as well).
+     */
+    public function scopeArchived(Builder $query): Builder
+    {
+        return $query->onlyTrashed()->where($this->qualifyColumn('archived_key'), '!=', 0);
     }
 
     public function isExpired(): bool

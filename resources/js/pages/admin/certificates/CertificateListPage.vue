@@ -24,7 +24,9 @@ const templates = ref([]);
 const confirm = ref(null); // { title, message, confirmLabel, run }
 const renewing = ref(null); // certificate being renewed (opens the dialog)
 
-const tabs = [
+// Deleted credentials can be restored or archived; the archive itself is
+// visible to platform admins only.
+const tabs = computed(() => [
     { key: 'all', label: 'All' },
     { key: 'pending', label: 'Pending' },
     { key: 'queued', label: 'Queued' },
@@ -35,9 +37,16 @@ const tabs = [
     { key: 'renewed', label: 'Renewed' },
     { key: 'cancelled', label: 'Cancelled' },
     { key: 'deleted', label: 'Deleted' },
-];
+    ...(auth.isAdmin ? [{ key: 'archived', label: 'Archived' }] : []),
+]);
 
 const showingDeleted = computed(() => store.filters.status === 'deleted');
+const showingArchived = computed(() => store.filters.status === 'archived');
+
+function badgeFor(certificate) {
+    if (showingArchived.value) return 'archived';
+    return showingDeleted.value ? 'deleted' : certificate.status;
+}
 
 let pollTimer = null;
 let lastSignature = null;
@@ -94,7 +103,14 @@ function search() {
 
 function actionsFor(certificate) {
     if (showingDeleted.value) {
-        return [{ key: 'restore', label: 'Restore' }];
+        return [
+            { key: 'restore', label: 'Restore' },
+            { key: 'archive', label: 'Archive', danger: true },
+        ];
+    }
+    if (showingArchived.value) {
+        // Archived credentials are a read-only record.
+        return [{ key: 'view', label: 'View details' }];
     }
 
     const actions = [
@@ -145,7 +161,7 @@ async function handle(certificate, action) {
     if (action === 'delete') {
         confirm.value = {
             title: 'Delete certificate?',
-            message: `${certificate.certificate_number} will move to the Deleted tab, where it can be restored.`,
+            message: `${certificate.certificate_number} will move to the Deleted tab, where it can be restored or archived.`,
             confirmLabel: 'Delete',
             run: async () => {
                 try {
@@ -158,6 +174,16 @@ async function handle(certificate, action) {
                     confirm.value = null;
                 }
             },
+        };
+        return;
+    }
+
+    if (action === 'archive') {
+        confirm.value = {
+            title: 'Archive certificate?',
+            message: `${certificate.certificate_number} will be archived permanently. It can no longer be restored and its number becomes free to reuse.${auth.isAdmin ? '' : ' Only the administrator will still be able to see it.'}`,
+            confirmLabel: 'Archive',
+            run: () => runAction(certificate, 'archive', 'Credential archived.'),
         };
         return;
     }
@@ -195,6 +221,7 @@ function bulk(action) {
         cancel: { title: 'Cancel selected?', message: `${store.selected.length} credential(s) will be cancelled. This cannot be undone.`, confirmLabel: 'Cancel them' },
         delete: { title: 'Delete selected?', message: `${store.selected.length} credential(s) will move to Deleted (restorable).`, confirmLabel: 'Delete' },
         restore: { title: 'Restore selected?', message: `${store.selected.length} credential(s) will be restored.`, confirmLabel: 'Restore' },
+        archive: { title: 'Archive selected?', message: `${store.selected.length} credential(s) will be archived permanently. They can no longer be restored and their numbers become free to reuse.`, confirmLabel: 'Archive' },
         resend: { title: 'Resend selected?', message: `${store.selected.length} credential(s) will be queued for sending.`, confirmLabel: 'Resend' },
     };
 
@@ -271,13 +298,14 @@ function recipientName(certificate) {
 
         <!-- Bulk action bar -->
         <div
-            v-if="store.selected.length"
+            v-if="store.selected.length && !showingArchived"
             class="sticky top-2 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-lg"
         >
             <span class="font-medium">{{ store.selected.length }} selected</span>
             <span class="hidden text-slate-400 sm:inline">·</span>
             <template v-if="showingDeleted">
                 <button class="rounded-lg bg-emerald-600 px-3 py-1.5 font-medium hover:bg-emerald-500" @click="bulk('restore')">Restore</button>
+                <button class="rounded-lg bg-rose-700 px-3 py-1.5 font-medium hover:bg-rose-600" @click="bulk('archive')">Archive</button>
             </template>
             <template v-else>
                 <button class="rounded-lg bg-slate-700 px-3 py-1.5 font-medium hover:bg-slate-600" @click="bulk('resend')">Resend</button>
@@ -295,7 +323,7 @@ function recipientName(certificate) {
                     <tr>
                         <th class="w-10 px-4 py-3">
                             <input
-                                type="checkbox" :checked="store.allSelected"
+                                type="checkbox" :checked="store.allSelected" :disabled="showingArchived"
                                 class="rounded border-slate-300 dark:border-slate-700 text-brand-600 dark:text-brand-400 focus:ring-brand-500"
                                 @change="store.toggleSelectAll()"
                             />
@@ -320,7 +348,7 @@ function recipientName(certificate) {
                     <tr v-for="c in store.items" v-else :key="c.uuid" class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td class="px-4 py-3">
                             <input
-                                v-model="store.selected" type="checkbox" :value="c.uuid"
+                                v-model="store.selected" type="checkbox" :value="c.uuid" :disabled="showingArchived"
                                 class="rounded border-slate-300 dark:border-slate-700 text-brand-600 dark:text-brand-400 focus:ring-brand-500"
                             />
                         </td>
@@ -333,7 +361,7 @@ function recipientName(certificate) {
                         <td v-if="auth.isAdmin" class="px-4 py-3 text-slate-600 dark:text-slate-400">{{ c.organization?.name || 'Platform' }}</td>
                         <td class="px-4 py-3 text-slate-600 dark:text-slate-400">{{ c.issue_date?.slice(0, 10) }}</td>
                         <td class="px-4 py-3 text-slate-600 dark:text-slate-400">{{ c.expiry_date?.slice(0, 10) || 'Never' }}</td>
-                        <td class="px-4 py-3"><StatusBadge :status="showingDeleted ? 'deleted' : c.status" /></td>
+                        <td class="px-4 py-3"><StatusBadge :status="badgeFor(c)" /></td>
                         <td class="px-4 py-3 text-right">
                             <ActionDropdown :actions="actionsFor(c)" @action="handle(c, $event)" />
                         </td>
@@ -352,13 +380,13 @@ function recipientName(certificate) {
             >
                 <div class="flex items-start gap-3">
                     <input
-                        v-model="store.selected" type="checkbox" :value="c.uuid"
+                        v-model="store.selected" type="checkbox" :value="c.uuid" :disabled="showingArchived"
                         class="mt-1 rounded border-slate-300 dark:border-slate-700 text-brand-600 dark:text-brand-400 focus:ring-brand-500"
                     />
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center justify-between gap-2">
                             <p class="truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{{ c.certificate_number }}</p>
-                            <StatusBadge :status="showingDeleted ? 'deleted' : c.status" />
+                            <StatusBadge :status="badgeFor(c)" />
                         </div>
                         <p class="mt-1 truncate font-medium text-slate-900 dark:text-slate-100">{{ recipientName(c) }}</p>
                         <p class="truncate text-xs text-slate-500 dark:text-slate-400">{{ c.template?.name || c.title || '—' }}</p>

@@ -185,7 +185,7 @@ class OrganizationController extends Controller
                 'recipients' => Recipient::where('organization_id', $orgId)->count(),
                 'templates' => CertificateTemplate::where('organization_id', $orgId)->count(),
                 'groups' => Group::where('organization_id', $orgId)->count(),
-                'deleted' => Certificate::onlyTrashed()->where('organization_id', $orgId)->count(),
+                'deleted' => Certificate::onlyTrashed()->notArchived()->where('organization_id', $orgId)->count(),
             ],
             'by_status' => $byStatus,
             'expiring_soon' => Certificate::where('organization_id', $orgId)
